@@ -8,8 +8,14 @@ import type {
 import { CORE_MEALS, MEAL_ORDER } from "./types";
 import { addDays, weekDates } from "./dates";
 
-export function mealsForHousehold(teaSnacksEnabled: boolean): MealType[] {
-  return teaSnacksEnabled ? [...MEAL_ORDER] : [...CORE_MEALS];
+export function mealsForHousehold(
+  teaEnabled: boolean,
+  snacksEnabled = false
+): MealType[] {
+  const meals: MealType[] = [...CORE_MEALS];
+  if (teaEnabled) meals.push("tea");
+  if (snacksEnabled) meals.push("snack");
+  return meals;
 }
 
 export function getChips(
@@ -121,6 +127,22 @@ export function isWeekEmpty(
   meals: readonly MealType[]
 ): boolean {
   return countEmptyMeals(plan, weekStart, meals) === meals.length * 7;
+}
+
+export function clearWeek(plan: WeekPlan, weekStart: string): WeekPlan {
+  const next = { ...plan };
+  for (const date of weekDates(weekStart)) {
+    delete next[date];
+  }
+  return next;
+}
+
+export function weekHasAnyMeals(
+  plan: WeekPlan,
+  weekStart: string,
+  meals: readonly MealType[]
+): boolean {
+  return !isWeekEmpty(plan, weekStart, meals);
 }
 
 export function copyWeek(plan: WeekPlan, fromStart: string, toStart: string): WeekPlan {

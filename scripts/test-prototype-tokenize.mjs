@@ -84,7 +84,11 @@ assertEqual(classifyExceptionSegment("fasting"), "fasting", "fasting exception")
 assertEqual(classifyExceptionSegment("Order brikoven"), "order-in", "order brikoven");
 assertEqual(classifyExceptionSegment("lunch out"), "eating-out", "lunch out");
 
-const exceptions = parseNotebookLine("Eggs, lunch out, fasting", dishes, false);
+const exceptions = parseNotebookLine("Eggs, lunch out, fasting", dishes, [
+  "breakfast",
+  "lunch",
+  "dinner",
+]);
 assertEqual(exceptions.meals.breakfast?.chips[0].label, "Eggs", "eggs breakfast");
 assertEqual(exceptions.meals.lunch?.chips[0].kind, "exception", "lunch out exception");
 assertEqual(exceptions.meals.dinner?.chips[0].kind, "exception", "fasting exception");
@@ -127,10 +131,55 @@ assert(
 
 assert(NOTEBOOK_LINES.length === 20, "20 real notebook lines");
 
-const loaded = parseNotebookLine(NOTEBOOK_LINES[6].raw, dishes, false);
+const loaded = parseNotebookLine(NOTEBOOK_LINES[6].raw, dishes, [
+  "breakfast",
+  "lunch",
+  "dinner",
+]);
 assert(
   loaded.meals.lunch?.chips.length > 1,
   "multi-dish lunch tokenizes to several chips"
+);
+
+const { seedPastWeeks } = await import("../src/prototype/seedWeeks.ts");
+const { mergeDishCatalog, starterDishes } = await import(
+  "../src/prototype/catalog.ts"
+);
+const { addDays, mondayOf, todayISO } = await import("../src/prototype/dates.ts");
+const { isWeekEmpty } = await import("../src/prototype/plan.ts");
+
+const slots = ["breakfast", "lunch", "dinner"];
+const seeded = seedPastWeeks(starterDishes());
+const thisMonday = mondayOf(todayISO());
+assert(
+  isWeekEmpty(seeded.plan, thisMonday, slots),
+  "current week stays empty after seeding past weeks"
+);
+assert(
+  !isWeekEmpty(seeded.plan, addDays(thisMonday, -7), slots),
+  "last week is seeded from notebook lines"
+);
+assert(
+  !isWeekEmpty(seeded.plan, addDays(thisMonday, -14), slots),
+  "two weeks ago is seeded from notebook lines"
+);
+
+const reviewOnce = seeded.dishes.filter((d) => !d.verified);
+assert(reviewOnce.length > 0, "seeded weeks produce a review queue");
+const doubled = mergeDishCatalog(seeded.dishes, [
+  ...seeded.dishes,
+  ...reviewOnce.map((d) => ({ ...d, id: `${d.id}-dup` })),
+]);
+assertEqual(
+  doubled.filter((d) => !d.verified).length,
+  reviewOnce.length,
+  "reloading seeded weeks does not duplicate Needs review dishes"
+);
+
+const localId = riceLunch.created[0]?.id ?? "";
+assert(
+  localId.startsWith("local-") && !localId.includes("new-"),
+  "unverified dishes use a stable local id"
 );
 
 console.log("prototype tokenize tests passed");

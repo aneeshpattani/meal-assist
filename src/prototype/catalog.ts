@@ -1,5 +1,6 @@
 import { STARTER_DISHES } from "./data/starterCatalog";
 import { phraseKey } from "./ids";
+import { seedPastWeeks } from "./seedWeeks";
 import type { PrototypeDish, PrototypePersisted } from "./types";
 
 export function starterDishes(): PrototypeDish[] {
@@ -16,14 +17,50 @@ export function starterDishes(): PrototypeDish[] {
 }
 
 export function emptyPersisted(): PrototypePersisted {
+  const dishes = starterDishes();
+  const seeded = seedPastWeeks(dishes);
   return {
-    version: 1,
-    dishes: starterDishes(),
-    plan: {},
-    teaSnacksEnabled: false,
+    version: 2,
+    dishes: seeded.dishes,
+    plan: seeded.plan,
+    teaEnabled: false,
+    snacksEnabled: false,
     viewportReadout: false,
     recentPicks: {},
   };
+}
+
+/** Dedupes by name. Saved local dishes win so plan chip ids stay valid. */
+export function mergeDishCatalog(
+  base: PrototypeDish[],
+  saved: PrototypeDish[]
+): PrototypeDish[] {
+  const byKey = new Map<string, PrototypeDish>();
+  for (const dish of base) {
+    byKey.set(phraseKey(dish.name), dish);
+  }
+  for (const dish of saved) {
+    const key = phraseKey(dish.name);
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, dish);
+      continue;
+    }
+    if (!existing.createdLocally && !dish.createdLocally) {
+      byKey.set(key, {
+        ...existing,
+        aliases: Array.isArray(dish.aliases) ? dish.aliases : existing.aliases,
+        verified: dish.verified ?? existing.verified,
+      });
+      continue;
+    }
+    byKey.set(key, {
+      ...dish,
+      aliases: Array.isArray(dish.aliases) ? dish.aliases : existing.aliases,
+      verified: dish.verified ?? existing.verified,
+    });
+  }
+  return [...byKey.values()];
 }
 
 export function mergeCreatedDishes(

@@ -19,7 +19,6 @@ const FILTERS: { id: Filter; label: (n: number) => string }[] = [
 
 type DishesViewProps = {
   dishes: PrototypeDish[];
-  onBack: () => void;
   onAdd: (name: string) => void;
   onConfirm: (dishId: string) => void;
   onOpenReview: (dish: PrototypeDish) => void;
@@ -27,7 +26,6 @@ type DishesViewProps = {
 
 export function DishesView({
   dishes,
-  onBack,
   onAdd,
   onConfirm,
   onOpenReview,
@@ -57,17 +55,6 @@ export function DishesView({
 
   return (
     <div className="proto-dishes-view">
-      <div className="proto-sheet-header" style={{ padding: "0 0 8px" }}>
-        <div>
-          <h2 className="proto-sheet-title">Dishes</h2>
-          <p className="proto-sheet-desc">
-            Search {dishes.length} dishes or aliases…
-          </p>
-        </div>
-        <button type="button" className="proto-text-btn" onClick={onBack}>
-          Week
-        </button>
-      </div>
       <label className="proto-search">
         <AppIcon name="search" size={18} />
         <input

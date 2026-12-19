@@ -24,22 +24,23 @@ import { phraseKey, slugify, uid } from "./ids";
 import { MealTokenRow } from "./MealTokenRow";
 import { NOTEBOOK_LINES, type NotebookLine } from "./notebookLines";
 import {
+  clearWeek,
   copyWeek,
-  countEmptyMeals,
   getChips,
   isWeekEmpty,
   mealSummary,
   mealsForHousehold,
   moveChip,
-  nextEmptyMeal,
   nextMealSlot,
   previousMealSlot,
   rememberRecent,
   setChips,
 } from "./plan";
 import { ResponsiveSheet } from "./ResponsiveSheet";
+import { SettingsView } from "./SettingsView";
 import { clearPersisted, loadPersisted, savePersisted } from "./storage";
 import { SuggestionTray } from "./SuggestionTray";
+import { TabBar } from "./TabBar";
 import {
   exceptionSuggestions,
   isImeGuard,
@@ -55,6 +56,7 @@ import type {
   MealType,
   PrototypeDish,
   PrototypePersisted,
+  PrototypeTab,
   Suggestion,
   WeekPlan,
 } from "./types";
@@ -81,7 +83,10 @@ export function PrototypeApp() {
   const [hydrated, setHydrated] = useState(false);
   const [data, setData] = useState<PrototypePersisted>(emptyPersisted);
   const [weekStart, setWeekStart] = useState(() => mondayOf(todayISO()));
-  const [focusedDate, setFocusedDate] = useState(() => todayISO());
+  const [focusedDate, setFocusedDate] = useState(() => mondayOf(todayISO()));
+  const [expandedDate, setExpandedDate] = useState<string | null>(() =>
+    mondayOf(todayISO())
+  );
   const [focusedMeal, setFocusedMeal] = useState<MealType>("breakfast");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
@@ -90,9 +95,12 @@ export function PrototypeApp() {
     "suggestions"
   );
   const [inputFocused, setInputFocused] = useState(false);
-  const [view, setView] = useState<"week" | "dishes">("week");
-  const [householdOpen, setHouseholdOpen] = useState(false);
+  const [tab, setTab] = useState<PrototypeTab>("menu");
   const [weekPickerOpen, setWeekPickerOpen] = useState(false);
+  const [weekMenuOpen, setWeekMenuOpen] = useState(false);
+  const [copyWeekOpen, setCopyWeekOpen] = useState(false);
+  const [copySource, setCopySource] = useState<string | null>(null);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [testLinesOpen, setTestLinesOpen] = useState(false);
   const [chipSheetOpen, setChipSheetOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
@@ -124,9 +132,8 @@ export function PrototypeApp() {
   dataRef.current = data;
 
   const today = todayISO();
-  const meals = mealsForHousehold(data.teaSnacksEnabled);
+  const meals = mealsForHousehold(data.teaEnabled, data.snacksEnabled);
   const dates = weekDates(weekStart);
-  const emptyCount = countEmptyMeals(data.plan, weekStart, meals);
   const weekEmpty = isWeekEmpty(data.plan, weekStart, meals);
   const reviewCount = needsReview(data.dishes).length;
   const lastMeal = meals[meals.length - 1];
@@ -144,7 +151,21 @@ export function PrototypeApp() {
         );
 
   useEffect(() => {
-    setData(loadPersisted());
+    const loaded = loadPersisted();
+    setData(loaded);
+    const monday = mondayOf(todayISO());
+    const slots = mealsForHousehold(loaded.teaEnabled, loaded.snacksEnabled);
+    const empty = isWeekEmpty(loaded.plan, monday, slots);
+    const nextDates = weekDates(monday);
+    const today = todayISO();
+    const fallback = empty
+      ? nextDates[0]
+      : nextDates.includes(today)
+        ? today
+        : nextDates[0];
+    setWeekStart(monday);
+    setFocusedDate(fallback);
+    setExpandedDate(fallback);
     setHydrated(true);
   }, []);
 
@@ -167,6 +188,7 @@ export function PrototypeApp() {
       const monday = mondayOf(date);
       setWeekStart(monday);
       setFocusedDate(date);
+      setExpandedDate(date);
       setFocusedMeal(meal);
       setHighlightedIndex(-1);
       setTrayMode("suggestions");
@@ -557,8 +579,8 @@ export function PrototypeApp() {
       let dishes = prev.dishes;
       let plan = prev.plan;
       let recent = prev.recentPicks;
-      const parsed = parseNotebookLine(line.raw, dishes, prev.teaSnacksEnabled);
-      const slots = mealsForHousehold(prev.teaSnacksEnabled);
+      const slots = mealsForHousehold(prev.teaEnabled, prev.snacksEnabled);
+      const parsed = parseNotebookLine(line.raw, dishes, slots);
       for (const meal of slots) {
         const result = parsed.meals[meal];
         if (!result) {
@@ -589,25 +611,37 @@ export function PrototypeApp() {
     speak(`Loaded notebook line`);
   };
 
-  const changeWeek = (delta: number) => {
-    const next = addDays(weekStart, delta * 7);
+  const openWeek = (next: string, plan = data.plan) => {
     setWeekStart(next);
     const nextDates = weekDates(next);
-    if (!nextDates.includes(focusedDate)) {
-      const fallback = nextDates.includes(today) ? today : nextDates[0];
-      setFocusedDate(fallback);
-    }
+    const empty = isWeekEmpty(plan, next, meals);
+    const fallback = empty
+      ? nextDates[0]
+      : nextDates.includes(today)
+        ? today
+        : nextDates[0];
+    setFocusedDate(fallback);
+    setExpandedDate(fallback);
+  };
+
+  const changeWeek = (delta: number) => {
+    openWeek(addDays(weekStart, delta * 7));
   };
 
   const resetLocal = () => {
     clearPersisted();
-    setData(emptyPersisted());
+    const fresh = emptyPersisted();
+    setData(fresh);
     setDrafts({});
-    setWeekStart(mondayOf(todayISO()));
-    setFocusedDate(todayISO());
+    const monday = mondayOf(todayISO());
+    setWeekStart(monday);
+    setFocusedDate(monday);
+    setExpandedDate(monday);
     setFocusedMeal("breakfast");
-    setView("week");
-    setHouseholdOpen(false);
+    setTab("menu");
+    setWeekMenuOpen(false);
+    setCopyWeekOpen(false);
+    setClearConfirmOpen(false);
     setChipSheetOpen(false);
     setLinkOpen(false);
     setEditOpen(false);
@@ -658,9 +692,60 @@ export function PrototypeApp() {
     return Array.from({ length: 12 }, (_, i) => addDays(mondayOf(today), (i - 8) * 7));
   }, [today]);
 
-  const trayVisible = inputFocused && view === "week";
+  const trayVisible = inputFocused && tab === "menu";
+  const tabBarHidden = !desktop && viewport.keyboardOpen;
+  const tabBarSpace = desktop || tabBarHidden ? 0 : 96;
   const toastBottom =
-    (trayVisible ? (desktop ? 24 : viewport.keyboardInset + TRAY_HEIGHT) : 16) + 12;
+    (trayVisible
+      ? desktop
+        ? 24
+        : viewport.keyboardInset + TRAY_HEIGHT
+      : tabBarSpace) + 12;
+
+  const copyableWeeks = weekOptions.filter((start) => {
+    if (start === weekStart) return false;
+    return !isWeekEmpty(data.plan, start, meals);
+  });
+
+  const replicateLastWeek = () => {
+    const from = addDays(weekStart, -7);
+    setData((prev) => ({
+      ...prev,
+      plan: copyWeek(prev.plan, from, weekStart),
+    }));
+    setExpandedDate(weekStart);
+    setFocusedDate(weekStart);
+    showToast(`Replicated ${formatWeekRange(from)}`);
+  };
+
+  const applyCopiedWeek = (from: string) => {
+    setData((prev) => ({
+      ...prev,
+      plan: copyWeek(prev.plan, from, weekStart),
+    }));
+    setCopyWeekOpen(false);
+    setWeekMenuOpen(false);
+    setCopySource(null);
+    setExpandedDate(weekStart);
+    setFocusedDate(weekStart);
+    showToast(`Copied ${formatWeekRange(from)}`);
+  };
+
+  const clearActiveWeek = () => {
+    setData((prev) => ({ ...prev, plan: clearWeek(prev.plan, weekStart) }));
+    setClearConfirmOpen(false);
+    setWeekMenuOpen(false);
+    setDrafts({});
+    setExpandedDate(weekStart);
+    setFocusedDate(weekStart);
+    showToast("Cleared this week");
+  };
+
+  const switchTab = (next: PrototypeTab) => {
+    setTab(next);
+    setInputFocused(false);
+    setWeekMenuOpen(false);
+  };
 
   if (!hydrated) {
     return (
@@ -672,56 +757,66 @@ export function PrototypeApp() {
     );
   }
 
+  const menuHeader =
+    tab === "menu" ? (
+      <header className="proto-topbar">
+        <div className="proto-week-nav">
+          <button
+            type="button"
+            className="proto-icon-btn"
+            aria-label="Previous week"
+            onClick={() => changeWeek(-1)}
+          >
+            <AppIcon name="caret-left" size={20} />
+          </button>
+          <button
+            type="button"
+            className="proto-week-trigger"
+            aria-haspopup="dialog"
+            onClick={() => setWeekPickerOpen(true)}
+          >
+            {formatWeekRange(weekStart)}
+            <AppIcon name="caret-down" size={14} />
+          </button>
+          <button
+            type="button"
+            className="proto-icon-btn"
+            aria-label="Next week"
+            onClick={() => changeWeek(1)}
+          >
+            <AppIcon name="caret-right" size={20} />
+          </button>
+        </div>
+        <button
+          type="button"
+          className="proto-icon-btn"
+          aria-label="Week menu"
+          aria-haspopup="dialog"
+          onClick={() => setWeekMenuOpen(true)}
+        >
+          <AppIcon name="more" size={20} />
+        </button>
+      </header>
+    ) : (
+      <header className="proto-topbar proto-topbar-plain">
+        <h1 className="proto-topbar-title">
+          {tab === "dishes" ? "Dishes" : "Settings"}
+        </h1>
+      </header>
+    );
+
   return (
     <div className="proto">
       <div className="proto-shell">
-        <header className="proto-topbar">
-          <div className="proto-week-nav">
-            <button
-              type="button"
-              className="proto-icon-btn"
-              aria-label="Previous week"
-              onClick={() => changeWeek(-1)}
-            >
-              <AppIcon name="caret-left" size={20} />
-            </button>
-            <button
-              type="button"
-              className="proto-week-trigger"
-              aria-haspopup="dialog"
-              onClick={() => setWeekPickerOpen(true)}
-            >
-              {formatWeekRange(weekStart)}
-              <AppIcon name="caret-down" size={14} />
-            </button>
-            <button
-              type="button"
-              className="proto-icon-btn"
-              aria-label="Next week"
-              onClick={() => changeWeek(1)}
-            >
-              <AppIcon name="caret-right" size={20} />
-            </button>
-          </div>
-          <div className="proto-top-actions">
-            <button
-              type="button"
-              className="proto-text-btn"
-              onClick={() => setView(view === "dishes" ? "week" : "dishes")}
-            >
-              <AppIcon name="dishes" size={16} />
-              <span className="proto-dishes-label">Dishes</span>
-            </button>
-            <button
-              type="button"
-              className="proto-icon-btn"
-              aria-label="Household"
-              onClick={() => setHouseholdOpen(true)}
-            >
-              <AppIcon name="household" size={20} />
-            </button>
-          </div>
-        </header>
+        {desktop ? (
+          <TabBar
+            tab={tab}
+            onChange={switchTab}
+            reviewCount={reviewCount}
+            desktop
+          />
+        ) : null}
+        {menuHeader}
 
         {data.viewportReadout ? (
           <div className="proto-readout">
@@ -737,17 +832,17 @@ export function PrototypeApp() {
           className="proto-scroll"
           style={{
             paddingBottom: trayVisible
-              ? (desktop ? 80 : viewport.keyboardInset + TRAY_HEIGHT + 24)
-              : 32,
+              ? desktop
+                ? 80
+                : viewport.keyboardInset + TRAY_HEIGHT + 24
+              : 32 + tabBarSpace,
           }}
         >
-          {view === "dishes" ? (
+          {tab === "dishes" ? (
             <DishesView
               dishes={data.dishes}
-              onBack={() => setView("week")}
               onAdd={(name) => {
                 createFromText(focusedDate, focusedMeal, name);
-                setView("week");
               }}
               onConfirm={(id) =>
                 setData((prev) => ({
@@ -759,98 +854,58 @@ export function PrototypeApp() {
               }
               onOpenReview={setReviewDish}
             />
+          ) : tab === "settings" ? (
+            <SettingsView
+              teaEnabled={data.teaEnabled}
+              snacksEnabled={data.snacksEnabled}
+              viewportReadout={data.viewportReadout}
+              onTeaChange={(value) =>
+                setData((prev) => ({ ...prev, teaEnabled: value }))
+              }
+              onSnacksChange={(value) =>
+                setData((prev) => ({ ...prev, snacksEnabled: value }))
+              }
+              onViewportReadoutChange={(value) =>
+                setData((prev) => ({ ...prev, viewportReadout: value }))
+              }
+              onOpenNotebookLines={() => setTestLinesOpen(true)}
+              onReset={resetLocal}
+            />
           ) : (
             <>
-              <button
-                type="button"
-                className="proto-banner"
-                onClick={() => setTestLinesOpen(true)}
-              >
-                <span>Test real notebook lines</span>
-                <strong>20 from Menu.md</strong>
-              </button>
-
               {weekEmpty ? (
-                <div className="proto-empty">
-                  <h2>Nothing planned for {formatWeekRange(weekStart)} yet.</h2>
-                  <div className="proto-empty-actions">
-                    <button
-                      type="button"
-                      className="proto-cta"
-                      onClick={() =>
-                        setData((prev) => ({
-                          ...prev,
-                          plan: copyWeek(
-                            prev.plan,
-                            addDays(weekStart, -7),
-                            weekStart
-                          ),
-                        }))
-                      }
-                    >
-                      Start from last week
-                    </button>
-                    <button
-                      type="button"
-                      className="proto-btn"
-                      onClick={() => focusSlot(dates[0], "breakfast")}
-                    >
-                      Start typing Monday
-                    </button>
-                    <button
-                      type="button"
-                      className="proto-btn"
-                      onClick={() => setTestLinesOpen(true)}
-                    >
-                      Test real notebook lines
-                    </button>
-                  </div>
-                </div>
-              ) : (
                 <button
                   type="button"
-                  className="proto-banner"
-                  onClick={() => {
-                    if (emptyCount === 0) {
-                      focusSlot(today, "breakfast");
-                      return;
-                    }
-                    const next = nextEmptyMeal(
-                      data.plan,
-                      weekStart,
-                      meals,
-                      focusedDate,
-                      focusedMeal
-                    );
-                    if (next) focusSlot(next.date, next.meal);
-                  }}
+                  className="proto-replicate"
+                  onClick={replicateLastWeek}
                 >
                   <span>
-                    {emptyCount === 0
-                      ? `All ${meals.length * 7} meals planned`
-                      : `${emptyCount} empty meals · Jump to next`}
+                    <strong>Replicate last week</strong>
+                    <small>{formatWeekRange(addDays(weekStart, -7))}</small>
                   </span>
-                  <strong>
-                    {reviewCount > 0 ? `${reviewCount} to review` : "Week"}
-                  </strong>
+                  <AppIcon name="undo" size={18} />
                 </button>
-              )}
+              ) : null}
 
               {dates.map((date) => {
                 const heading = formatDayHeading(date, today);
-                const focused = date === focusedDate;
+                const open = date === expandedDate;
                 const day = data.plan[date];
                 return (
                   <article
                     key={date}
                     data-date={date}
-                    className={`proto-day ${focused ? "is-focused" : ""}`}
+                    className={`proto-day ${open ? "is-open" : ""}`}
                   >
                     <button
                       type="button"
                       className="proto-day-compact"
+                      aria-expanded={open}
                       onClick={() => {
                         setFocusedDate(date);
+                        setExpandedDate((current) =>
+                          current === date ? null : date
+                        );
                         if (!meals.includes(focusedMeal)) {
                           setFocusedMeal("breakfast");
                         }
@@ -862,30 +917,40 @@ export function PrototypeApp() {
                           {heading.isToday ? (
                             <span className="proto-today-badge">Today</span>
                           ) : heading.relative ? (
-                            <span className="proto-today-badge" style={{ color: "var(--muted-accessible)" }}>
+                            <span
+                              className="proto-today-badge"
+                              style={{ color: "var(--muted-accessible)" }}
+                            >
                               {heading.relative}
                             </span>
                           ) : null}
                         </div>
-                        {!focused ? (
+                        {!open ? (
                           <div className="proto-day-summary">
                             {mealSummary(day, meals)}
                           </div>
                         ) : null}
                       </div>
-                      <div className="proto-day-dots" aria-hidden>
-                        {meals.map((meal) => (
-                          <i
-                            key={meal}
-                            className={getChips(data.plan, date, meal).length ? "on" : ""}
-                            title={MEAL_SHORT[meal]}
-                          />
-                        ))}
+                      <div className="proto-day-meta">
+                        <div className="proto-day-dots" aria-hidden>
+                          {meals.map((meal) => (
+                            <i
+                              key={meal}
+                              className={
+                                getChips(data.plan, date, meal).length ? "on" : ""
+                              }
+                              title={MEAL_SHORT[meal]}
+                            />
+                          ))}
+                        </div>
+                        <span className="proto-day-chevron">
+                          <AppIcon name="caret-right" size={16} />
+                        </span>
                       </div>
                     </button>
                     <div className="proto-day-expand">
                       <div className="proto-day-expand-inner">
-                        {focused
+                        {open
                           ? meals.map((meal) => (
                               <MealTokenRow
                                 key={meal}
@@ -926,9 +991,12 @@ export function PrototypeApp() {
                                   if (node) rowRefs.current.set(key, node);
                                   else rowRefs.current.delete(key);
                                 }}
-                                onDraftChange={(value) => setDraft(date, meal, value)}
+                                onDraftChange={(value) =>
+                                  setDraft(date, meal, value)
+                                }
                                 onFocus={() => {
                                   setFocusedDate(date);
+                                  setExpandedDate(date);
                                   setFocusedMeal(meal);
                                   setInputFocused(true);
                                   setHighlightedIndex(-1);
@@ -946,7 +1014,9 @@ export function PrototypeApp() {
                                   }, 0);
                                 }}
                                 onKeyDown={onKeyDown}
-                                onChipActivate={(chip) => openChip(date, meal, chip)}
+                                onChipActivate={(chip) =>
+                                  openChip(date, meal, chip)
+                                }
                               />
                             ))
                           : null}
@@ -989,91 +1059,123 @@ export function PrototypeApp() {
             ) : null}
           </div>
         ) : null}
+
+        {!desktop ? (
+          <TabBar
+            tab={tab}
+            onChange={switchTab}
+            reviewCount={reviewCount}
+            hidden={tabBarHidden}
+          />
+        ) : null}
       </div>
 
       <ResponsiveSheet
-        open={householdOpen}
-        onOpenChange={setHouseholdOpen}
-        title="Household"
-        description="Prototype settings stay on this phone."
+        open={weekMenuOpen}
+        onOpenChange={setWeekMenuOpen}
+        title="This week"
+        description={formatWeekRange(weekStart)}
+        compact
       >
-        <div className="proto-toggle">
-          <div className="proto-toggle-copy">
-            <strong>Evening tea & snacks</strong>
-            <span>Show extra meal rows on every day</span>
-          </div>
+        {!weekEmpty ? (
           <button
             type="button"
-            className={`proto-switch ${data.teaSnacksEnabled ? "is-on" : ""}`}
-            role="switch"
-            aria-checked={data.teaSnacksEnabled}
-            onClick={() =>
-              setData((prev) => ({
-                ...prev,
-                teaSnacksEnabled: !prev.teaSnacksEnabled,
-              }))
-            }
+            className="proto-action-row"
+            onClick={() => {
+              const last = addDays(weekStart, -7);
+              setCopySource(
+                copyableWeeks.includes(last)
+                  ? last
+                  : (copyableWeeks[0] ?? null)
+              );
+              setCopyWeekOpen(true);
+              setWeekMenuOpen(false);
+            }}
           >
-            <i />
+            <AppIcon name="undo" size={18} />
+            Copy from a previous week…
           </button>
-        </div>
-        <div className="proto-toggle">
-          <div className="proto-toggle-copy">
-            <strong>Viewport readout</strong>
-            <span>Show visualViewport vs innerHeight while typing</span>
-          </div>
+        ) : (
           <button
             type="button"
-            className={`proto-switch ${data.viewportReadout ? "is-on" : ""}`}
-            role="switch"
-            aria-checked={data.viewportReadout}
-            onClick={() =>
-              setData((prev) => ({
-                ...prev,
-                viewportReadout: !prev.viewportReadout,
-              }))
-            }
+            className="proto-action-row"
+            onClick={() => {
+              replicateLastWeek();
+              setWeekMenuOpen(false);
+            }}
           >
-            <i />
+            <AppIcon name="undo" size={18} />
+            Replicate last week
           </button>
-        </div>
+        )}
         <button
           type="button"
-          className="proto-action-row"
+          className="proto-action-row danger"
           onClick={() => {
-            setData((prev) => ({
-              ...prev,
-              plan: copyWeek(prev.plan, addDays(weekStart, -7), weekStart),
-            }));
-            setHouseholdOpen(false);
+            setClearConfirmOpen(true);
+            setWeekMenuOpen(false);
           }}
         >
-          <AppIcon name="undo" size={18} />
-          Copy from previous week
-        </button>
-        <button
-          type="button"
-          className="proto-action-row"
-          onClick={() => setTestLinesOpen(true)}
-        >
-          <AppIcon name="note" size={18} />
-          Test real notebook lines
-        </button>
-        <button
-          type="button"
-          className="proto-action-row"
-          onClick={() => {
-            setView("dishes");
-            setHouseholdOpen(false);
-          }}
-        >
-          <AppIcon name="warning" size={18} />
-          Needs review
-          <span className="sub">{reviewCount}</span>
-        </button>
-        <button type="button" className="proto-action-row danger" onClick={resetLocal}>
           <AppIcon name="trash" size={18} />
-          Reset local prototype data
+          Clear this week
+        </button>
+      </ResponsiveSheet>
+
+      <ResponsiveSheet
+        open={copyWeekOpen}
+        onOpenChange={(open) => {
+          setCopyWeekOpen(open);
+          if (!open) setCopySource(null);
+        }}
+        title="Copy from a previous week"
+        description="This replaces the active week's menu."
+      >
+        {copyableWeeks.length === 0 ? (
+          <p className="proto-sheet-desc">No earlier weeks have a menu yet.</p>
+        ) : (
+          copyableWeeks.map((start) => (
+            <button
+              key={start}
+              type="button"
+              className={`proto-action-row ${copySource === start ? "is-on" : ""}`}
+              onClick={() => setCopySource(start)}
+            >
+              {formatWeekRange(start)}
+              {start === addDays(mondayOf(today), -7) ? (
+                <span className="sub">Last week</span>
+              ) : null}
+              {copySource === start ? <AppIcon name="check" size={18} /> : null}
+            </button>
+          ))
+        )}
+        <button
+          type="button"
+          className="proto-cta"
+          disabled={!copySource}
+          onClick={() => {
+            if (copySource) applyCopiedWeek(copySource);
+          }}
+        >
+          Replace this week
+        </button>
+      </ResponsiveSheet>
+
+      <ResponsiveSheet
+        open={clearConfirmOpen}
+        onOpenChange={setClearConfirmOpen}
+        title="Clear this week?"
+        description="Removes every planned meal in the active week. Last week stays intact."
+        compact
+      >
+        <button type="button" className="proto-cta" onClick={clearActiveWeek}>
+          Clear this week
+        </button>
+        <button
+          type="button"
+          className="proto-btn"
+          onClick={() => setClearConfirmOpen(false)}
+        >
+          Cancel
         </button>
       </ResponsiveSheet>
 
@@ -1091,11 +1193,7 @@ export function PrototypeApp() {
               type="button"
               className="proto-action-row"
               onClick={() => {
-                setWeekStart(start);
-                const nextDates = weekDates(start);
-                if (!nextDates.includes(focusedDate)) {
-                  setFocusedDate(nextDates.includes(today) ? today : nextDates[0]);
-                }
+                openWeek(start);
                 setWeekPickerOpen(false);
               }}
             >
@@ -1210,7 +1308,7 @@ export function PrototypeApp() {
           className="proto-action-row"
           onClick={() => {
             if (!activeChip) return;
-            setView("dishes");
+            switchTab("dishes");
             setChipSheetOpen(false);
           }}
         >

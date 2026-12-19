@@ -38,13 +38,16 @@ export type WeekPlan = Record<string, DayMeals>;
 export type RecentPicks = Partial<Record<MealType, string[]>>;
 
 export type PrototypePersisted = {
-  version: 1;
+  version: 2;
   dishes: PrototypeDish[];
   plan: WeekPlan;
-  teaSnacksEnabled: boolean;
+  teaEnabled: boolean;
+  snacksEnabled: boolean;
   viewportReadout: boolean;
   recentPicks: RecentPicks;
 };
+
+export type PrototypeTab = "menu" | "dishes" | "settings";
 
 export type SuggestionKind = "dish" | "create" | "exception-menu" | "exception";
 
@@ -101,4 +104,5 @@ export const EXCEPTION_LABELS: Record<ExceptionType, string> = {
   note: "Note",
 };
 
-export const STORAGE_KEY = "meal-assist-prototype:v1";
+export const STORAGE_KEY = "meal-assist-prototype:v2";
+export const LEGACY_STORAGE_KEY = "meal-assist-prototype:v1";

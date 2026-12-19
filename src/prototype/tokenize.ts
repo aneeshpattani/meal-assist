@@ -170,7 +170,7 @@ export function tokenizeMeal(
       return created.find((d) => phraseKey(d.name) === key)!.id;
     }
     const dish: PrototypeDish = {
-      id: `${slugify(label) || "dish"}-${uid("new")}`,
+      id: `local-${slugify(label) || "dish"}`,
       name: label,
       aliases: [],
       mealTypes: [mealType],
@@ -203,15 +203,12 @@ export function tokenizeMeal(
 export function parseNotebookLine(
   raw: string,
   dishes: readonly PrototypeDish[],
-  teaSnacksEnabled: boolean
+  mealSlots: readonly MealType[] = ["breakfast", "lunch", "dinner"]
 ): { meals: Partial<Record<MealType, TokenizeResult>>; leftoverSegments: string[] } {
   const segments = raw
     .split(",")
     .map((part) => normalizePhrase(part))
     .filter(Boolean);
-  const mealSlots: MealType[] = teaSnacksEnabled
-    ? ["breakfast", "lunch", "dinner", "tea", "snack"]
-    : ["breakfast", "lunch", "dinner"];
   const meals: Partial<Record<MealType, TokenizeResult>> = {};
   const leftoverSegments: string[] = [];
   segments.forEach((segment, idx) => {
